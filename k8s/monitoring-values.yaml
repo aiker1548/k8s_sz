@@ -1,0 +1,11 @@
+alertmanager:
+  enabled: false
+grafana:
+  adminPassword: admin
+prometheus:
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    retention: 2d
+    resources:
+      requests:
+        memory: 400Mi
