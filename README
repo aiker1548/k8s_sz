@@ -1,0 +1,320 @@
+# Sentiment Analysis API — Kubernetes
+
+Проект представляет собой REST API для анализа тональности текстовых сообщений с использованием Python, FastAPI и VADER. Приложение контейнеризировано с помощью Docker и развёрнуто в Kubernetes (Minikube). Для обеспечения отказоустойчивости используется несколько реплик приложения, а автоматическое масштабирование выполняется с помощью Horizontal Pod Autoscaler (HPA).
+
+Мониторинг состояния приложения и потребления ресурсов реализован с использованием Prometheus и Grafana.
+
+## 1. Архитектура проекта
+
+В проект входят следующие компоненты:
+
+- **FastAPI** — REST API для анализа тональности текста.
+- **VADER Sentiment** — библиотека для определения тональности текста.
+- **Docker** — создание контейнерного образа приложения.
+- **Minikube** — локальный Kubernetes-кластер с двумя узлами.
+- **Deployment** — управление репликами приложения.
+- **Service (LoadBalancer)** — распределение входящих запросов.
+- **Ingress NGINX** — маршрутизация HTTP-запросов.
+- **HPA** — автоматическое масштабирование приложения по загрузке CPU.
+- **Prometheus** — сбор и хранение метрик.
+- **Grafana** — визуализация показателей приложения и Kubernetes.
+
+### Схема взаимодействия
+
+Пользователь отправляет HTTP-запрос через Ingress или LoadBalancer. Kubernetes Service распределяет запросы между доступными репликами FastAPI. Приложение анализирует текст и возвращает результат в формате JSON.
+
+Prometheus собирает метрики с реплик приложения, а Grafana отображает показатели производительности. HPA отслеживает загрузку CPU и изменяет количество реплик в зависимости от нагрузки.
+
+## 2. Структура проекта
+
+```text
+sz_or/
+│
+├── app/
+│   ├── app.py
+│   ├── Dockerfile
+│   └── requirements.txt
+│
+├── k8s/
+│   ├── deployment.yaml
+│   ├── service.yaml
+│   ├── ingress.yaml
+│   ├── hpa.yaml
+│   ├── servicemonitor.yaml
+│   └── monitoring-values.yaml
+│
+└── README.md
+```
+
+## 3. Требования
+
+Для запуска проекта необходимы:
+
+- Windows 10/11, Linux или macOS.
+- Docker Desktop или Docker Engine.
+- Minikube.
+- kubectl.
+- Helm.
+
+## 4. Запуск проекта
+
+### 4.1. Запуск Kubernetes-кластера
+
+Создание двухузлового кластера Minikube:
+
+```powershell
+minikube start --cpus=4 --memory=6144mb --nodes=2 --driver=docker
+```
+
+Включение необходимых дополнений:
+
+```powershell
+minikube addons enable ingress
+minikube addons enable metrics-server
+minikube addons enable storage-provisioner
+minikube addons enable default-storageclass
+```
+
+Проверка состояния узлов:
+
+```powershell
+kubectl get nodes
+```
+
+Оба узла должны находиться в состоянии Ready.
+
+### 4.2. Сборка Docker-образа
+
+Из корневой директории проекта выполните:
+
+```powershell
+docker build -t sentiment:1.0 .\app
+```
+
+Проверка созданного образа:
+
+```powershell
+docker images sentiment:1.0
+```
+
+Загрузка образа в Minikube:
+
+```powershell
+minikube image load sentiment:1.0
+```
+
+### 4.3. Развёртывание приложения
+
+Применение Kubernetes-манифестов:
+
+```powershell
+kubectl apply -f k8s\
+```
+
+Проверка развёртывания:
+
+```powershell
+kubectl rollout status deployment/sentiment
+kubectl get deployment,svc,ingress,hpa
+kubectl get pods -o wide
+```
+
+После успешного развёртывания приложение будет работать в трёх репликах.
+
+### 4.4. Настройка внешнего доступа
+
+Запустите туннель Minikube в отдельном терминале:
+
+```powershell
+minikube tunnel
+```
+
+Проверка доступности сервиса:
+
+```powershell
+kubectl get svc sentiment
+```
+
+Приложение доступно через:
+
+- LoadBalancer: http://127.0.0.1:8080
+- Ingress: http://127.0.0.1
+
+Терминал с minikube tunnel должен оставаться открытым.
+
+## 5. REST API
+
+Приложение предоставляет следующие эндпоинты:
+
+| Метод | Endpoint | Назначение |
+|---|---|---|
+| GET | `/health` | Проверка состояния приложения |
+| GET | `/api/sentiment` | Анализ тональности текста |
+| GET | `/api/load` | Генерация CPU-нагрузки для тестирования HPA |
+| GET | `/metrics` | Метрики Prometheus |
+
+### Примеры запросов
+
+Положительная тональность:
+
+```powershell
+curl.exe "http://127.0.0.1/api/sentiment?text=I%20love%20this%20product"
+```
+
+Отрицательная тональность:
+
+```powershell
+curl.exe "http://127.0.0.1/api/sentiment?text=terrible%20and%20awful"
+```
+
+Проверка состояния:
+
+```powershell
+curl.exe "http://127.0.0.1/health"
+```
+
+Пример ответа:
+
+```json
+{
+  "sentiment": "positive",
+  "score": 0.6369
+}
+```
+
+Значение `score` находится в диапазоне от -1 до 1 и отражает оценку тональности текста.
+
+## 6. Автоматическое масштабирование
+
+Для автоматического масштабирования используется Horizontal Pod Autoscaler.
+
+Основные параметры:
+
+- Минимальное количество реплик: 3.
+- Максимальное количество реплик: 6.
+- Целевая загрузка CPU: 50%.
+- CPU request: 100m.
+- CPU limit: 500m.
+
+Проверка состояния HPA:
+
+```powershell
+kubectl get hpa
+```
+
+Мониторинг изменения количества реплик в реальном времени:
+
+```powershell
+kubectl get hpa -w
+```
+
+Для демонстрации масштабирования можно создать параллельную нагрузку:
+
+```powershell
+1..8 | ForEach-Object {
+    Start-Job {
+        while ($true) {
+            curl.exe -s "http://127.0.0.1/api/load?n=2000000" | Out-Null
+        }
+    }
+}
+```
+
+Остановка нагрузки:
+
+```powershell
+Get-Job | Stop-Job
+Get-Job | Remove-Job
+```
+
+После снижения нагрузки HPA постепенно возвращает количество реплик к минимальному значению.
+
+## 7. Мониторинг Prometheus и Grafana
+
+Для мониторинга используется Helm-чарт kube-prometheus-stack.
+
+Установка:
+
+```powershell
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+helm install prometheus prometheus-community/kube-prometheus-stack -n monitoring --create-namespace -f k8s\monitoring-values.yaml
+```
+
+Применение ServiceMonitor:
+
+```powershell
+kubectl apply -f k8s\servicemonitor.yaml
+```
+
+Проверка подов мониторинга:
+
+```powershell
+kubectl get pods -n monitoring
+```
+
+### Доступ к Prometheus
+
+```powershell
+kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-prometheus 9090:9090
+```
+
+Адрес: http://localhost:9090
+
+### Доступ к Grafana
+
+```powershell
+kubectl port-forward -n monitoring svc/prometheus-grafana 3000:80
+```
+
+Адрес: http://localhost:3000
+
+Учётные данные по умолчанию:
+
+- Login: `admin`
+- Password: `admin`
+
+В Grafana настроен Dashboard `Sentiment API`, содержащий следующие показатели:
+
+1. Количество запросов в секунду (RPS).
+2. 95-й перцентиль времени ответа (p95).
+3. Использование CPU отдельными репликами.
+4. Количество доступных реплик приложения.
+
+## 8. Проверка работоспособности
+
+В рамках тестирования были проверены:
+
+- Запуск двухузлового Kubernetes-кластера.
+- Сборка и загрузка Docker-образа.
+- Развёртывание приложения в трёх репликах.
+- Распределение подов между двумя узлами.
+- Доступность приложения через LoadBalancer и Ingress.
+- Корректность анализа положительных и отрицательных текстов.
+- Сбор метрик Prometheus с трёх реплик.
+- Отображение показателей в Grafana.
+- Автоматическое масштабирование с трёх до шести реплик при повышенной CPU-нагрузке.
+
+В ходе нагрузочного тестирования HPA увеличил количество реплик до установленного максимума — шести.
+
+## 9. Используемые технологии
+
+- Python 3.12
+- FastAPI
+- VADER Sentiment
+- Docker
+- Kubernetes
+- Minikube
+- Helm
+- NGINX Ingress Controller
+- Prometheus
+- Grafana
+- Horizontal Pod Autoscaler
+
+## 10. Особенности реализации
+
+В качестве инструмента анализа тональности используется VADER — лексиконный алгоритм анализа тональности, ориентированный на текстовые сообщения.
+
+Эндпоинт `/api/load` предназначен исключительно для имитации повышенной CPU-нагрузки и демонстрации работы механизма автоматического масштабирования Kubernetes.
+
+Проект демонстрирует практическое применение контейнеризации, оркестрации микросервисных приложений, мониторинга и автоматического масштабирования в Kubernetes.
